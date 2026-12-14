@@ -381,7 +381,7 @@ def decode_encoder(
                                 pl.slice(moe_post, [active_rows, HC_MULT, 1], [0, 0, 0]),
                                 pl.slice(moe_mix, [active_rows, HC_MULT, HC_MULT], [0, 0, 0]),
                                 pl.slice(attn_residual, [active_rows, HC_MULT, D], [0, 0, 0]),
-                                D, None, 0,
+                                D, None, 0, active_rows,
                             )
                         else:
                             hc_post(
@@ -390,7 +390,7 @@ def decode_encoder(
                                 pl.slice(moe_post, [active_rows, HC_MULT, 1], [0, 0, 0]),
                                 pl.slice(moe_mix, [active_rows, HC_MULT, HC_MULT], [0, 0, 0]),
                                 pl.slice(attn_residual, [active_rows, HC_MULT, D], [0, 0, 0]),
-                                D // 2, None, 0,
+                                D // 2, None, 0, active_rows,
                             )
                         boundary_pre = pl.reshape(moe_pre, [tokens, HC_MULT])
                         if layer == 1:
@@ -826,7 +826,7 @@ def decode_decoder(
             pl.slice(moe_post, [active_mhc_rows, HC_MULT, 1], [0, 0, 0]),
             pl.slice(moe_mix, [active_mhc_rows, HC_MULT, HC_MULT], [0, 0, 0]),
             pl.slice(x_hc, [active_mhc_rows, HC_MULT, D], [0, 0, 0]),
-            D // 2, None, 0,
+            D // 2, None, 0, active_mhc_rows,
         )
     else:
         # Order downstream head/LM-head tasks after the final collective MoE

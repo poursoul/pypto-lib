@@ -944,7 +944,7 @@ def dspark_query(
             pl.slice(moe_post, [query_tokens, HC_MULT, 1], [0, 0, 0]),
             pl.slice(moe_mix, [query_tokens, HC_MULT, HC_MULT], [0, 0, 0]),
             pl.slice(x_hc, [query_tokens, HC_MULT, D], [0, 0, 0]),
-            D // 2, None, 0,
+            D // 2, None, 0, query_tokens,
         )
 
 

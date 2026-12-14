@@ -575,22 +575,24 @@ def hc_post(
     x: pl.Tensor, residual: pl.Tensor, post: pl.Tensor,
     comb: pl.Tensor, output: pl.Out[pl.Tensor], width: pl.constexpr,
     deps: pl.Array[2, pl.TASK_ID], dep_count: pl.constexpr,
+    active_rows: pl.Scalar[pl.INT32],
 ):
     """Accumulate HC_MULT post in FP32 and store the residual in BF16."""
     tokens = pl.tensor.dim(x, 0)
+    active = pl.max(0, pl.min(pl.cast(active_rows, pl.INDEX), tokens))
     post = pl.reshape(post, [tokens, HC_MULT])
     comb = pl.reshape(comb, [tokens, HC_MULT * HC_MULT])
     residual = pl.reshape(residual, [tokens * HC_MULT, D])
     out = pl.reshape(output, [tokens * HC_MULT, D])
-    workers = pl.min(tokens * (D // width), pl.system.available_aiv_count())
+    workers = pl.max(1, pl.min(active * (D // width), pl.system.available_aiv_count()))
     with pl.spmd(workers, name_hint="hc_post", deps=[deps[i] for i in range(dep_count)]):
         block = pl.tile.get_block_idx()
-        block_tiles = (tokens * (D // width) + workers - 1) // workers
+        block_tiles = (active * (D // width) + workers - 1) // workers
         first = block * block_tiles
-        last = pl.min(first + block_tiles, tokens * (D // width))
+        last = pl.min(first + block_tiles, active * (D // width))
         for work in pl.pipeline(first, last, 1, stage=2):
-            row = work % tokens
-            col = work // tokens * width
+            row = work % active
+            col = work // active * width
             value = pl.reshape(pl.load(x, [row, col], [1, width], target_memory=pl.Mem.Vec), [width])
             streams = pl.load(residual, [row * HC_MULT, col], [HC_MULT, width], target_memory=pl.Mem.Vec)
             streams = pl.reshape(streams, [HC_MULT * width])
@@ -1748,7 +1750,7 @@ def l2_hc_post(
     post_mix.bind_dynamic(0, T_DYN)
     residual_mix.bind_dynamic(0, T_DYN)
     output.bind_dynamic(0, T_DYN)
-    hc_post(sublayer, residual, post_mix, residual_mix, output, D // 2, None, 0)
+    hc_post(sublayer, residual, post_mix, residual_mix, output, D // 2, None, 0, pl.tensor.dim(sublayer, 0))
     return output
 
 

@@ -953,7 +953,9 @@ def prefill_fwd(
                 post_pre = pl.reshape(moe_pre, [LOCAL_CAPACITY, HC_MULT])
                 if CP_SIZE > 1:
                     post_hidden = pl.create_tensor([LOCAL_CAPACITY, HC_MULT, D], dtype=pl.BF16)
-                    hc_post(moe_output, moe_residual, moe_post, moe_mix, post_hidden, D // 2, post_deps, 1)
+                    hc_post(
+                        moe_output, moe_residual, moe_post, moe_mix, post_hidden, D // 2, post_deps, 1, local_active,
+                    )
                     hc_epoch = hc_epoch + 1
                     boundary_ready = prefill_cp_gather_hc(
                         post_hidden, post_pre, restore_indices[0], x_hc_out, pre_mix_out,
@@ -961,7 +963,9 @@ def prefill_fwd(
                         group_size=CP_SIZE, streams=HC_MULT, mix_width=HC_MULT, cast_hidden=True,
                     )
                 else:
-                    hc_post(moe_output, moe_residual, moe_post, moe_mix, x_hc_out, D // 2, post_deps, 1)
+                    hc_post(
+                        moe_output, moe_residual, moe_post, moe_mix, x_hc_out, D // 2, post_deps, 1, local_active,
+                    )
                     gather_rows(post_pre, identity_rows, pre_mix_out, moe_ready, column_tile=16, refresh_row_ids=False, dtype=pl.FP32)
                     boundary_ready = moe_ready
                 engram_slot = layer // 14
@@ -981,7 +985,8 @@ def prefill_fwd(
             boundary_scale_pitch = (LOCAL_CAPACITY + 3) // 4 * 4
             boundary_scales = pl.create_tensor([D // 64, boundary_scale_pitch], dtype=pl.INT16)
             hc_pre(
-                attn_residual, local_pre, layer_attn_fn, layer_attn_scale, layer_attn_base, layer_attn_norm,
+                attn_residual[:local_active], local_pre[:local_active],
+                layer_attn_fn, layer_attn_scale, layer_attn_base, layer_attn_norm,
                 attn_pre, attn_post, attn_mix, q_hidden, boundary_payload, boundary_scales,
                 HC_PRE_ROW_TILE,
             )
@@ -1030,6 +1035,7 @@ def prefill_fwd(
                 q_hidden, attn_residual, attn_pre, attn_post, attn_mix,
                 restore_indices[0], q_rows[1], replay_rows, kv_hidden, hc_window, hc_arrived,
                 rank // CP_SIZE * CP_SIZE, cp_rank, hc_epoch,
+                local_encoder_active, local_active,
             )
             prefill_publish_decoder(
                 kv_hidden, c1a_compressor_wkv, layer_compressor_norm, layer_index_wk, layer_index_norm,
@@ -1124,7 +1130,13 @@ def prefill_fwd(
     final_local = pl.create_tensor([LOCAL_CAPACITY, HC_MULT, D], dtype=pl.BF16)
     final_deps = pl.array.create(2, pl.TASK_ID)
     final_deps[0] = moe_ready
-    hc_post(moe_output, moe_residual, moe_post, moe_mix, final_local, D // 2, final_deps, 1)
+    final_chunk = (decoder_count + 2 * CP_SIZE - 1) // (2 * CP_SIZE)
+    final_head = pl.max(0, pl.min(final_chunk, decoder_count - cp_rank * final_chunk))
+    final_tail = pl.max(0, pl.min(final_chunk, decoder_count - (2 * CP_SIZE - 1 - cp_rank) * final_chunk))
+    final_active = pl.cast(final_head + final_tail, pl.INT32)
+    hc_post(
+        moe_output, moe_residual, moe_post, moe_mix, final_local, D // 2, final_deps, 1, final_active,
+    )
     final_local_pre = pl.reshape(moe_pre, [LOCAL_CAPACITY, HC_MULT])
     if CP_SIZE > 1:
         hc_finished = prefill_cp_gather_hc(
