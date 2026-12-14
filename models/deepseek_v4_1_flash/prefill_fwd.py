@@ -523,7 +523,9 @@ def prefill_replay_hc(
         writer = pl.tile.get_block_idx()
         # Scalar stores share 64B cache lines across neighbouring rows, so give
         # each worker one contiguous, line-aligned row range instead of a stride.
-        chunk = (LOCAL_CAPACITY + 31) // 32
+        # local_mix rows are 96B and flat_pre/post rows are 16B, so a multiple of
+        # four rows keeps every worker boundary on a 64B line in both kernels.
+        chunk = ((LOCAL_CAPACITY + 31) // 32 + 3) // 4 * 4
         for row in pl.range(writer * chunk, pl.min((writer + 1) * chunk, LOCAL_CAPACITY)):
             for stream in pl.range(HC_MULT):
                 pl.write(local_mix, [row, stream], pl.read(flat_pre, [row, stream]))
@@ -572,7 +574,7 @@ def prefill_replay_hc(
     with pl.spmd(32, name_hint="prefill_replay_unpack_mix", deps=[copied]):
         pl.system.cacheinvalid()
         writer = pl.tile.get_block_idx()
-        chunk = (LOCAL_CAPACITY + 31) // 32
+        chunk = ((LOCAL_CAPACITY + 31) // 32 + 3) // 4 * 4
         for row in pl.range(writer * chunk, pl.min((writer + 1) * chunk, LOCAL_CAPACITY)):
             decoder_row = pl.read(decoder_rows, [row])
             mix_source = pl.cast(-1, pl.INT32)

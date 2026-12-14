@@ -248,12 +248,14 @@ def mega_mhc_moe(
 def _hc_pre_reduce_mix(
     partials: pl.Tensor, squares: pl.Tensor, scale: pl.Tensor, base: pl.Tensor,
     pre: pl.Out[pl.Tensor], post: pl.Out[pl.Tensor], mix: pl.Out[pl.Tensor],
+    active_rows: pl.Scalar[pl.INT32],
 ):
     """Reduce split-K projection and compute all three HC mixes in registers."""
-    rows = pl.tensor.dim(mix, 0)
-    pre_flat = pl.tensor.view(pre, [1, rows * 4])
-    post_flat = pl.tensor.view(post, [1, rows * 4])
-    out = pl.tensor.view(mix, [rows, 16])
+    tokens = pl.tensor.dim(mix, 0)
+    rows = pl.max(0, pl.min(pl.cast(active_rows, pl.INDEX), tokens))
+    pre_flat = pl.tensor.view(pre, [1, tokens * 4])
+    post_flat = pl.tensor.view(post, [1, tokens * 4])
+    out = pl.tensor.view(mix, [tokens, 16])
     bias_flat = pl.tensor.view(base, [1, MIX_HC])
     scale_flat = pl.tensor.view(scale, [1, 3])
     blocks = (rows + 3) // 4
@@ -980,7 +982,9 @@ def hc_pre(
 
     reduce_workers = pl.min((rows + 3) // 4, pl.system.available_aiv_count())
     with pl.spmd(reduce_workers, name_hint="hc_pre_reduce_mix"):
-        pre, post, mix = _hc_pre_reduce_mix(project_partials, project_squares, scale, base, pre, post, mix)
+        pre, post, mix = _hc_pre_reduce_mix(
+            project_partials, project_squares, scale, base, pre, post, mix, rows,
+        )
 
 
 def _round_hf32(value: torch.Tensor) -> torch.Tensor:
