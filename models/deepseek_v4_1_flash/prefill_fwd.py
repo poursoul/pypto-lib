@@ -501,6 +501,8 @@ def prefill_replay_hc(
     group_base: pl.Scalar[pl.INT32],
     cp_rank: pl.Scalar[pl.INT32],
     epoch: pl.Scalar[pl.INT32],
+    encoder_active: pl.Scalar[pl.INT32],
+    decoder_active: pl.Scalar[pl.INT32],
 ):
     """Redistribute the first C1A attention input and its lazy HC state."""
     local_hidden = pl.create_tensor([LOCAL_CAPACITY, REPLAY_STREAMS, D], dtype=pl.FP32)
@@ -510,16 +512,19 @@ def prefill_replay_hc(
     flat_mix = pl.reshape(mix, [LOCAL_CAPACITY, HC_MULT * HC_MULT])
     with pl.spmd(32, name_hint="prefill_replay_pack") as hidden_packed:
         worker = pl.tile.get_block_idx()
-        for row in pl.range(worker, LOCAL_CAPACITY, 32):
+        for row in pl.range(worker, encoder_active, 32):
             norm = pl.reshape(normalized[row:row + 1, :], [1, 1, D])
             local_hidden[row:row + 1, 0:1, :] = pl.cast(norm, pl.FP32)
             for stream in pl.range(HC_MULT):
                 value = residual[row:row + 1, stream:stream + 1, :]
                 local_hidden[row:row + 1, stream + 1:stream + 2, :] = pl.cast(value, pl.FP32)
-    with pl.spmd(1, name_hint="prefill_replay_pack_mix") as mix_packed:
+    with pl.spmd(32, name_hint="prefill_replay_pack_mix") as mix_packed:
         pl.system.cacheinvalid()
         writer = pl.tile.get_block_idx()
-        for row in pl.range(writer, LOCAL_CAPACITY):
+        # Scalar stores share 64B cache lines across neighbouring rows, so give
+        # each worker one contiguous, line-aligned row range instead of a stride.
+        chunk = (LOCAL_CAPACITY + 31) // 32
+        for row in pl.range(writer * chunk, pl.min((writer + 1) * chunk, LOCAL_CAPACITY)):
             for stream in pl.range(HC_MULT):
                 pl.write(local_mix, [row, stream], pl.read(flat_pre, [row, stream]))
                 pl.write(local_mix, [row, HC_MULT + stream], pl.read(flat_post, [row, stream]))
@@ -540,12 +545,15 @@ def prefill_replay_hc(
         copied = packed
     with pl.spmd(32, name_hint="prefill_replay_encoder", deps=[copied]):
         worker = pl.tile.get_block_idx()
-        for row in pl.range(worker, CAPACITY, 32):
+        encoder_rows = CAPACITY
+        if CP_SIZE == 1:
+            encoder_rows = encoder_active
+        for row in pl.range(worker, encoder_rows, 32):
             encoder_row = pl.reshape(global_hidden[row:row + 1, 0:1, :], [1, D])
             encoder_normalized[row:row + 1, :] = pl.cast(encoder_row, pl.BF16, mode="rint")
     with pl.spmd(32, name_hint="prefill_replay_unpack", deps=[copied]):
         worker = pl.tile.get_block_idx()
-        for row in pl.range(worker, LOCAL_CAPACITY, 32):
+        for row in pl.range(worker, decoder_active, 32):
             decoder_row = pl.read(decoder_rows, [row])
             source = pl.cast(-1, pl.INT32)
             if decoder_row >= 0:
@@ -561,27 +569,29 @@ def prefill_replay_hc(
                 for stream in pl.range(HC_MULT):
                     zero = pl.full([1, D], dtype=pl.BF16, value=0.0)
                     residual[row:row + 1, stream:stream + 1, :] = pl.reshape(zero, [1, 1, D])
-    with pl.spmd(1, name_hint="prefill_replay_unpack_mix", deps=[copied]):
+    with pl.spmd(32, name_hint="prefill_replay_unpack_mix", deps=[copied]):
         pl.system.cacheinvalid()
         writer = pl.tile.get_block_idx()
-        for row in pl.range(writer, LOCAL_CAPACITY):
-            mix_row = pl.read(decoder_rows, [row])
+        chunk = (LOCAL_CAPACITY + 31) // 32
+        for row in pl.range(writer * chunk, pl.min((writer + 1) * chunk, LOCAL_CAPACITY)):
+            decoder_row = pl.read(decoder_rows, [row])
             mix_source = pl.cast(-1, pl.INT32)
-            if mix_row >= 0:
-                mix_source = pl.read(replay_rows, [mix_row])
+            if decoder_row >= 0:
+                mix_source = pl.read(replay_rows, [decoder_row])
             for stream in pl.range(HC_MULT):
-                replay_pre = pl.cast(0.0, pl.FP32)
-                replay_post = pl.cast(0.0, pl.FP32)
+                mix_value = pl.cast(0.0, pl.FP32)
                 if mix_source >= 0:
-                    replay_pre = pl.read(global_mix, [mix_source, stream])
-                    replay_post = pl.read(global_mix, [mix_source, HC_MULT + stream])
-                pl.write(flat_pre, [row, stream], replay_pre)
-                pl.write(flat_post, [row, stream], replay_post)
+                    mix_value = pl.read(global_mix, [mix_source, stream])
+                pl.write(flat_pre, [row, stream], mix_value)
+                mix_value = pl.cast(0.0, pl.FP32)
+                if mix_source >= 0:
+                    mix_value = pl.read(global_mix, [mix_source, HC_MULT + stream])
+                pl.write(flat_post, [row, stream], mix_value)
             for item in pl.range(HC_MULT * HC_MULT):
-                replay_mix = pl.cast(0.0, pl.FP32)
+                mix_value = pl.cast(0.0, pl.FP32)
                 if mix_source >= 0:
-                    replay_mix = pl.read(global_mix, [mix_source, 2 * HC_MULT + item])
-                pl.write(flat_mix, [row, item], replay_mix)
+                    mix_value = pl.read(global_mix, [mix_source, 2 * HC_MULT + item])
+                pl.write(flat_mix, [row, item], mix_value)
 
 
 
