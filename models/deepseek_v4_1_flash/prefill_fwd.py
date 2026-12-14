@@ -1150,6 +1150,15 @@ def prefill_fwd(
     hc_post(
         moe_output, moe_residual, moe_post, moe_mix, final_local, D // 2, final_deps, 1, final_active,
     )
+    # Padding rows are undefined after the active-bound post, but the final
+    # gather copies every row, so keep them deterministic like the capture
+    # padding above.
+    final_padding_workers = pl.max(1, pl.min(LOCAL_CAPACITY - final_active, pl.system.available_aiv_count()))
+    with pl.spmd(final_padding_workers, name_hint="prefill_final_padding", deps=[moe_ready]) as final_padded:
+        worker = pl.tile.get_block_idx()
+        final_zero = pl.full([1, HC_MULT, D], dtype=pl.BF16, value=0.0)
+        for row in pl.range(final_active + worker, LOCAL_CAPACITY, final_padding_workers):
+            final_local[row:row + 1, :, :] = final_zero
     final_local_pre = pl.reshape(moe_pre, [LOCAL_CAPACITY, HC_MULT])
     if CP_SIZE > 1:
         hc_finished = prefill_cp_gather_hc(
@@ -1160,7 +1169,7 @@ def prefill_fwd(
     else:
         source_hidden = pl.reshape(final_local, [CAPACITY, HC_DIM])
         output_hidden = pl.reshape(x_hc_out, [CAPACITY, HC_DIM])
-        gather_rows(source_hidden, identity_rows, output_hidden, moe_ready, column_tile=D, refresh_row_ids=False, dtype=pl.BF16)
+        gather_rows(source_hidden, identity_rows, output_hidden, final_padded, column_tile=D, refresh_row_ids=False, dtype=pl.BF16)
         gather_rows(final_local_pre, identity_rows, pre_mix_out, moe_ready, column_tile=16, refresh_row_ids=False, dtype=pl.FP32)
     if CP_SIZE > 1:
         retire_prefill_signals(
