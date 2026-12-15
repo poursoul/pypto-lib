@@ -38,8 +38,12 @@ callers. Files ending in `_draft.py` are excluded. Two-card entries must
 declare `# devices: 2` before the first Python statement. Single-card entries
 may omit `# devices: 1`. CI rejects duplicate headers and other card counts.
 Keep CPU utilities callable without a main guard. Each A5 device sweep
-can reserve up to four cards across its
-concurrent entries. The site allocator chooses the physical devices.
+can reserve up to four cards across concurrent entries. The site allocator
+chooses the physical devices.
+
+On A5, PRs run the affected V4.1 Flash entries with fewer row counts for
+Gate, FlashMLA and O-Proj. These cases retain the panel and tile transitions.
+Daily CI and local runs exercise the complete parameter sweeps.
 
 The host prepares binaries, inputs and golden values before submitting a
 device replay. A successful CLI without a replay fails device CI. The job
