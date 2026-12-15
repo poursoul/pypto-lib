@@ -500,7 +500,7 @@ def _check_real_weight_ranges() -> bool:
                     / "build_output/qwen3_8_27b/linear_attn_layer0.pt")
     if not weights_path.exists():
         print(f"  [real weights] SKIP: {weights_path.name} is absent "
-              "(fetch with weights.py --fetch --layer 0)")
+              "(fetch with weights.main() with --fetch --layer 0)")
         return True
 
     w = torch.load(weights_path, weights_only=True)

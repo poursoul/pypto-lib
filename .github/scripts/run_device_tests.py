@@ -98,11 +98,17 @@ def card_slots(directory, count, request):
 
 
 def device_count(file, source):
-    count = re.search(r"^#[ \t]*ci:[ \t]*devices=([^\r\n]*)", source, re.MULTILINE)
-    declared = count[1].strip() if count else "1"
-    if declared not in ("1", "2"):
-        raise ValueError(f"{file}: CI device count must be 1 or 2")
-    return int(declared)
+    """Default to one card only when the entry omits its device header."""
+    header = True
+    count = None
+    for line in source.splitlines():
+        if line.strip() and not line.startswith("#"):
+            header = False
+        if re.match(r"^\s*#\s*(?:devices\b|ci:\s*(?:devices|no-device|direct-device)\b)", line):
+            if not header or count or line not in ("# devices: 1", "# devices: 2"):
+                raise ValueError(f"{file}: invalid or duplicate device header: {line}")
+            count = int(line[-1])
+    return count if count is not None else 1
 
 
 def run_case(file, platform, log, slots):

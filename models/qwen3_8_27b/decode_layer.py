@@ -626,7 +626,7 @@ if __name__ == "__main__":
         kinds = [args.kind]
     elif args.real_layer is not None:
         # A real layer has one mixer and only that one is on disk: layer 0 is linear
-        # attention and `weights.py --fetch` has no `self_attn` group to give it. The
+        # attention and `weights.main() with --fetch` has no `self_attn` group to give it. The
         # both-mixer sweep is for the synthetic fixtures.
         kinds = ["gdn" if QWEN3_8_27B.layer_types[args.real_layer] == LINEAR_ATTENTION
                  else "attn"]

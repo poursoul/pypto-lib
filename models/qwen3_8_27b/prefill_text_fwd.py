@@ -325,7 +325,7 @@ def build_tensor_specs(t: int = DEFAULT_SEQ, groups: int = GROUPS, chunk: int = 
     gated on the tensors its own entry was gated on.
 
     **`real` covers the three non-layer tensors too**, from the one dump
-    `weights.py --fetch --mixer text` writes: the embedding table, the model's final norm
+    `weights.main() with --fetch --mixer text` writes: the embedding table, the model's final norm
     and the LM head, 4.74 GiB of BF16 between them. Without that dump a real run stops
     with the command that fetches it rather than quietly drawing them.
     """
@@ -359,7 +359,7 @@ def build_tensor_specs(t: int = DEFAULT_SEQ, groups: int = GROUPS, chunk: int = 
         path = weights_mod.text_path(weights_dir)
         if not path.is_file():
             raise SystemExit(f"[prefill_text_fwd] {path} is not on disk; fetch it with\n"
-                             f"  python weights.py --fetch --mixer text")
+                             f"  python -c 'import weights; weights.main()' --fetch --mixer text")
         # Loaded once and shared: the three are 4.74 GiB, and a per-spec load would read
         # the dump three times.
         text = torch.load(path, weights_only=True)

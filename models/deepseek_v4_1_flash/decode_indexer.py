@@ -3623,6 +3623,7 @@ if __name__ == "__main__":
     from golden import run
 
     parser = argparse.ArgumentParser(description="Paged Lightning Indexer precision validation")
+    parser.add_argument("-p", "--platform", choices=["a5"], default="a5")
     parser.add_argument("--device", "-d", type=int, default=0)
     parser.add_argument("--batch", type=int, help="Default: 2")
     parser.add_argument("--sequence", type=int, help="Default: 2")
@@ -3689,7 +3690,7 @@ if __name__ == "__main__":
                     save_data=args.save_data,
                     golden_data=args.golden_data,
                     runtime_dir=args.runtime_dir,
-                    config=dict(backend_type="a5", execution_mode=False, device_id=args.device,
+                    config=dict(backend_type=args.platform, execution_mode=False, device_id=args.device,
                                 enable_chip_swimlane=args.enable_chip_swimlane),
                     rtol=0,
                     atol=0,
